@@ -18,7 +18,7 @@ use Certhis\Sdk\Sign;
 
 @unlink(sys_get_temp_dir() . '/certhis-sdk-mock-state.json');
 $port = 18000 + random_int(0, 999);
-$cmd = escapeshellarg(PHP_BINARY) . ' -S 127.0.0.1:' . $port . ' ' . escapeshellarg(__DIR__ . '/mock-server.php');
+$cmd = escapeshellarg(PHP_BINARY) . ' -d display_errors=stderr -d pcre.jit=0 -S 127.0.0.1:' . $port . ' ' . escapeshellarg(__DIR__ . '/mock-server.php');
 $proc = proc_open($cmd, [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
 register_shutdown_function(function () use ($proc) { proc_terminate($proc); });
 for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) usleep(100000);
