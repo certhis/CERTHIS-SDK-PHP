@@ -1,6 +1,6 @@
 {
     "name": "certhis/sdk",
-    "description": "The Certhis-SDK is a PHP library that enables developers to interact with the Certhis API.",
+    "description": "PHP SDK for the Certhis API: web2 authentication (email OTP, Google, service tokens) and Bearer-authenticated API calls.",
     "autoload": {
         "psr-4": {
             "Certhis\\Sdk\\": "src/"
@@ -13,7 +13,13 @@
         }
     ],
     "require": {
+        "php": ">=7.4",
+        "ext-curl": "*",
+        "ext-json": "*",
         "kornrunner/keccak": "^1.1",
         "simplito/elliptic-php": "^1.0"
+    },
+    "scripts": {
+        "test": "php test/web2.php"
     }
 }

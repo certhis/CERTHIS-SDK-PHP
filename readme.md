@@ -1,94 +1,135 @@
 # Certhis PHP SDK
 
-The Certhis PHP SDK allows you to easily interact with the Certhis API. This SDK provides functionality to sign messages and more.
+PHP SDK for the Certhis API.
+
+**Version 2.0 targets the web2 API.** Since 22 November 2026 the API no longer accepts wallet signatures (`GET /sign` + `personal_sign` + `GET /check`). Callers now authenticate with a **Bearer token**, obtained by email code (OTP), Google, or a server-to-server service key.
 
 ## Requirements
 
-- PHP 7.4 or higher
-- Composer for managing dependencies
-- The `kornrunner/keccak` library for hashing
-- The `simplito/elliptic-php` library for elliptic curve operations
-
-## Installation
-
-To use the Certhis SDK in your project, you'll need to install it via Composer. If you don't have Composer installed, you can download it from [getcomposer.org](https://getcomposer.org).
+- PHP 7.4 or higher, with the `curl` and `json` extensions
+- Composer
 
 ```bash
-composer require "certhis/sdk"
+composer require "certhis/sdk:^2.0"
 ```
 
-### 1. `Web3Helper::__construct($privateKey)`
-- **Purpose**: Initializes the `Web3Helper` instance with a given private key. This key is used for cryptographic operations such as signing messages.
-- **Parameters**:
-  - `$privateKey`: A string representing the private key used for cryptographic operations.
-
-### 2. `Web3Helper::getPublicKey()`
-- **Purpose**: Retrieves the public address associated with the private key provided during the initialization of the `Web3Helper` instance.
-- **Returns**: A string representing the public address.
-
-### 3. `Certhis::__construct($api = 'https://api.certhis.io', $apikey = null)`
-- **Purpose**: Initializes the `Certhis` class, which serves as the main entry point for interacting with the Certhis API.
-- **Parameters**:
-  - `$api` (optional): The base URL of the Certhis API. Defaults to `'https://api.certhis.io'`.
-  - `$apikey` (optional): The API key used for authentication when making requests to the Certhis API. If not provided, the API key must be set later or within the environment.
-
-### 4. `Sign::__construct($certhis)`
-- **Purpose**: Initializes the `Sign` class, responsible for handling the signing and verification processes.
-- **Parameters**:
-  - `$certhis`: An instance of the `Certhis` class, used to interact with the Certhis API.
-
-### 5. `Sign::get($wallet)`
-- **Purpose**: Retrieves a signature from the Certhis API for a given wallet (public address).
-- **Parameters**:
-  - `$wallet`: The public address for which the signature is requested.
-- **Returns**: An associative array containing the signature.
-
-### 6. `Web3Helper::signMessage($message)`
-- **Purpose**: Signs a message using the private key associated with the `Web3Helper` instance.
-- **Parameters**:
-  - `$message`: The message string to be signed.
-- **Returns**: The signed message.
-
-### 7. `Sign::check($wallet, $signedMessage)`
-- **Purpose**: Verifies that the signed message corresponds to the original signature retrieved from the Certhis API.
-- **Parameters**:
-  - `$wallet`: The public address used to generate the original signature.
-  - `$signedMessage`: The signed message to be verified.
-- **Returns**: A boolean value indicating whether the signed message is valid.
-
-
-## Integration Example
-
-Below is an example of how to integrate the Certhis SDK into your PHP project:
+## Quick start: user login by email code
 
 ```php
-require '../vendor/autoload.php';
+require 'vendor/autoload.php';
 
-use Certhis\Sdk\Web3Helper; 
 use Certhis\Sdk\Certhis;
-use Certhis\Sdk\Sign;
+use Certhis\Sdk\CerthisException;
 
-// Initialize the Web3Helper instance with a private key
-$web3Helper = new Web3Helper('0xfc3f00a1acf34b12b38a91c89fc502b4851ed6f053be087b88286490966c7db0');
-echo "Public address: " . $web3Helper->getPublicKey() . "\n";
+$certhis = new Certhis('https://api.certhis.io', null, [
+    // reload tokens saved earlier (session, database…)
+    'access_token'  => $_SESSION['certhis']['access_token'] ?? null,
+    'refresh_token' => $_SESSION['certhis']['refresh_token'] ?? null,
+    // called on every new token (login, refresh) and with null on logout / revoked session
+    'on_tokens'     => function ($tokens) { $_SESSION['certhis'] = $tokens; },
+]);
 
-// Initialize the Certhis class with an API key
-$certhis = new Certhis('https://api.certhis.io', 'your_api_key');
+// 1. send a 6-digit code by email
+$certhis->auth()->otpStart('customer@example.com');
 
-// Initialize the Sign class with the Certhis instance
-$sign = new Sign($certhis);
+// 2. verify the code typed by the user → tokens are stored in $certhis
+try {
+    $login = $certhis->auth()->otpVerify('customer@example.com', $codeFromForm);
+    // $login['user'] = ['id' => …, 'address' => '0x…', 'email' => …]
+} catch (CerthisException $e) {
+    // $e->getErrorCode(): invalid_code, locked, rate_limited, account_locked…
+}
 
-// Get the public address from the Web3Helper
-$wallet = $web3Helper->getPublicKey();
+// 3. call the API
+$me = $certhis->auth()->me();   // id, address, email, collections… (replaces /check and /user?wallet)
+```
 
-// Retrieve a signature from Certhis API for the given wallet
-$get_sign = $sign->get($wallet);
-echo "Signature from Certhis: " . $get_sign["signature"] . "\n";
+The access token lasts 24 h. The SDK refreshes it **automatically**: shortly before it expires, and again if the API answers `401 token_expired`, in which case the request is replayed once. The refresh token **rotates**: always save the new tokens through `on_tokens`.
 
-// Sign the retrieved message using Web3Helper
-$signed = $web3Helper->signMessage($get_sign["signature"]);
-echo "Signed Message: " . $signed . "\n";
+## Calling signed routes
 
-// Verify the signed message using the Certhis Sign class
-$check = $sign->check($wallet, $signed);
-echo "Signature Verification Result: " . ($check ? "Valid" : "Invalid") . "\n";
+Routes that used to take `wallet` + `sign_message` (collection, user, label, crm…) now read the identity from the Bearer token. Send `sign_message=bearer` and the token holder's address:
+
+```php
+$params = $certhis->bearerParams(['index' => 123]);
+// ['wallet' => '0x…', 'sign_message' => 'bearer', 'index' => 123]
+$res = $certhis->client()->get('/some/route', $params);
+$res = $certhis->client()->post('/some/route', $body, $params);
+```
+
+`client()->get/post/delete()` return the decoded JSON as an array. An HTTP status of 400 or more throws a `CerthisException` with `getHttpStatus()`, `getErrorCode()` and `getBody()`. A network failure throws with HTTP status `0` and error code `network_error`.
+
+The `api_key` (2nd constructor argument) and the `api_secret` option are still sent as headers for the integration routes (`/mint`, `/provider_access`, `/dynamic`).
+
+## Server to server (service token)
+
+For a backend acting on behalf of a fixed account, use a key declared in `AUTH_SERVICE_ACCOUNTS` on the API side. The SDK fetches the token itself and gets a new one when it expires (there is no refresh token):
+
+```php
+$certhis = new Certhis('https://api.certhis.io', null, [
+    'service_key'     => getenv('CERTHIS_SERVICE_KEY'),
+    'service_user_id' => 123, // optional if the key allows a single account
+]);
+$me = $certhis->auth()->me();
+```
+
+To check a token sent by a front end (key from `AUTH_INTROSPECT_KEYS`):
+
+```php
+$info = $certhis->auth()->introspect(getenv('CERTHIS_INTROSPECT_KEY'), $tokenFromFront);
+// ['active' => true, 'sub' => '42', 'addr' => '0x…', 'sid' => …, 'exp' => …]
+```
+
+## Google login
+
+```php
+$pkce = \Certhis\Sdk\Auth::pkce();
+$_SESSION['pkce'] = $pkce['verifier'];
+header('Location: ' . $certhis->auth()->googleUrl('https://your-site.example/auth/return', $pkce['challenge']));
+```
+
+The `return_to` host must be allowed on the API side (`AUTH_RETURN_TO_HOSTS`). Google sends the user back with `#auth_code=…` in the URL **fragment**, which the PHP server never receives. A few lines of JavaScript on the return page must read it and post it to your server, which then calls:
+
+```php
+$certhis->auth()->exchange($codeFromPage, $_SESSION['pkce']); // single-use code, valid for 60 s
+```
+
+## Other methods
+
+| Method | Purpose |
+|---|---|
+| `auth()->refresh()` | force a token refresh |
+| `auth()->logout()` | revoke the current session (local tokens are forgotten even if the call fails) |
+| `auth()->logoutAll()` | revoke every session of the account |
+| `auth()->sessions()` / `revokeSession($id)` | list or revoke sessions |
+| `getTokens()` / `setTokens($t)` / `forgetTokens()` | read, load or clear tokens manually |
+| `getAddress()` | address of the token holder (opaque identifier used as `wallet`) |
+
+## Logs
+
+Every API call is logged through `error_log()` from the `info` level (`[certhis-sdk] …`). Tokens, keys, codes and signatures are always masked (`abcd…(32)`), and emails are logged as a short hash.
+
+```php
+new Certhis($api, null, [
+    'log_level' => 'debug',                                   // debug | info | warning | error
+    'logger'    => function ($level, $message, array $ctx) { /* your logger */ },
+    // 'logger' => false,                                     // silence
+]);
+```
+
+## Migrating from 1.x
+
+| 1.x | 2.0 |
+|---|---|
+| `Web3Helper` + `Sign::get()` + `signMessage()` + `Sign::check($wallet, $sig)` | `auth()->otpStart()` + `auth()->otpVerify()` (or `serviceToken`) |
+| `sign_message=<signature>` on signed routes | `bearerParams()` (`sign_message=bearer`) + Bearer header, sent automatically |
+| `Sign::check()` returned the error message as a string on failure | returns `false` |
+| `curl` class | `Certhis::client()` (`curl` is kept but deprecated) |
+
+`Sign::check()` with no signature now checks the current Bearer token. `Sign::get()`, `Web3Helper` and signature-based `Sign::check()` are kept for compatibility but the API rejects wallet signatures.
+
+## Tests
+
+```bash
+composer test   # php test/web2.php: runs against a local mock of the API, no network
+```

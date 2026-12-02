@@ -4,6 +4,9 @@ namespace Certhis\Sdk;
 
 use Certhis\Sdk\certhis;
 
+/**
+ * @deprecated depuis 2.0 : utiliser Certhis::client() (Bearer, erreurs HTTP en exceptions, journaux masqués).
+ */
 class curl
 {
     private $api;
